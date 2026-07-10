@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: tga-mass-balance-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: TGA_API_KEY
+        sync: false
+      - key: TGA_WORKER_MODE
+        value: web
+      - key: JOB_RESULT_TTL_DAYS
+        value: "14"
+      - key: MAX_ROWS
+        value: "60000"
