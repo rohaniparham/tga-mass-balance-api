@@ -63,6 +63,12 @@ Only `job_type="dtg_source_comparison"` is implemented. `guided_fit` and `single
 
 Fit modes are `fast`, `balanced` (default), and `thorough`. Objective modes are `manual`, `auto_noise_normalized` (default), and `hybrid`.
 
+- `fast`: one source-matched initialization, small global search, local refinement; intended for smoke tests
+- `balanced`: three initialization paths per DTG source, stronger global search, bounded least-squares refinement; recommended for Render pilot results
+- `thorough`: up to five initialization paths and a substantially larger search; intended for occasional or offline validation
+
+`event_start_c`, `analysis_end_c`, and `dtg_sources` are honored before feature detection and optimization. The default calculated-DTG smoothing window is temperature-resolution-aware in balanced/thorough mode.
+
 ## TRIOS parser
 
 The parser finds a `[step]`/`[Step 1]` table, detects its header and optional units row, and supports both minimal four-column exports and full-signal exports. It extracts filename, sample name, sample mass, run date, and procedure when present.
@@ -86,7 +92,7 @@ Unrecognized numeric diagnostic channels remain available under `raw_columns`. M
 - fitted Si amount is true initial Si mass; oxygen uptake is `dm_Si × 1.139`, and formed SiO2 is `dm_Si × (1 + 1.139)`
 - Logistic, Gompertz, and normalized cumulative SplitPseudoVoigt shapes are available in the model layer
 
-The optimizer uses SciPy differential evolution followed by bounded L-BFGS-B refinement. Instrument, calculated, and hybrid DTG candidates are fitted when instrument DTG exists; calculated DTG alone is used otherwise. Candidate selection uses common weight/DTG diagnostics rather than comparing source-specific objective values alone.
+The optimizer uses source-specific calculated-DTG, instrument/V3-compatible, broad-peak, and shifted-hybrid Logistic seeds. It applies SciPy differential evolution followed by bounded nonlinear least-squares refinement. Baseline offset and total baseline drift have tight independent bounds so they cannot freely absorb chemistry. Instrument, calculated, and hybrid DTG candidates are fitted when requested and available; calculated DTG alone is used otherwise. Candidate selection uses the same benchmark-scaled weight and available-DTG diagnostics for every source rather than comparing source-specific objective values.
 
 The literature-inspired output includes two candidate carbon-loss components and low-/high-temperature Si oxidation components. These are reported as Type I-like and Type II-like DTGA patterns. DDTG shoulders are candidate features only. Carbon subcomponents are intentionally not called amorphous or graphitic without independent validation.
 
@@ -115,6 +121,21 @@ Run the test suite:
 ```bash
 python -m pytest
 ```
+
+### Pitch Sol benchmark
+
+The real full-signal TXT is intentionally not committed. Run the benchmark locally with:
+
+```bash
+python scripts/benchmark_pitch_sol.py "/path/to/ET212 - Pitch Sol 10 % HT.txt" \
+  --fit-mode balanced \
+  --event-start-c 550 \
+  --analysis-end-c 1000 \
+  --dtg-sources instrument calculated hybrid \
+  --json-output pitch-sol-balanced-result.json
+```
+
+Add `--assert-targets` if the command should return a nonzero status unless at least one candidate achieves Weight RMSE ≤ 1.0, common DTG RMSE ≤ 0.05, fewer than two component-bound hits, and no near-zero component. The reported pre-tuning production values are preserved in `benchmarks/pitch_sol_reported_before.json` for comparison.
 
 ## Environment variables
 

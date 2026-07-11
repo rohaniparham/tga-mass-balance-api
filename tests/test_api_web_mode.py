@@ -65,6 +65,26 @@ def test_api_web_mode_submission_status_and_results(monkeypatch):
     assert payload["job_id"] == job_id
     assert payload["sample"]["sample_name"] == "API smoke"
     assert payload["recommended_candidate_id"]
+    assert {
+        "sample",
+        "settings_used",
+        "available_signals",
+        "recommended_candidate_id",
+        "comparison_table",
+        "candidates",
+        "warnings",
+    } <= payload.keys()
+    assert payload["comparison_table"]
+    assert payload["candidates"]
+    assert {
+        "model_params",
+        "results_summary",
+        "composition",
+        "dtga_classification",
+        "quality_flags",
+        "plot_data",
+        "warnings",
+    } <= payload["candidates"][0].keys()
 
 
 def test_missing_server_api_key_returns_500(monkeypatch):
@@ -74,3 +94,26 @@ def test_missing_server_api_key_returns_500(monkeypatch):
     response = TestClient(app).get("/jobs/does-not-matter", headers={"Authorization": "Bearer anything"})
     assert response.status_code == 500
     assert "TGA_API_KEY" in response.json()["detail"]
+
+
+def test_frozen_api_paths_and_txt_data_request_field(monkeypatch):
+    monkeypatch.setenv("TGA_API_KEY", "test-secret")
+    from app.main import app
+
+    schema = app.openapi()
+    assert {
+        "/health",
+        "/jobs",
+        "/jobs/{job_id}",
+        "/jobs/{job_id}/results",
+        "/jobs/{job_id}/cancel",
+    } <= schema["paths"].keys()
+    assert "get" in schema["paths"]["/health"]
+    assert "post" in schema["paths"]["/jobs"]
+    assert "get" in schema["paths"]["/jobs/{job_id}"]
+    assert "get" in schema["paths"]["/jobs/{job_id}/results"]
+    assert "post" in schema["paths"]["/jobs/{job_id}/cancel"]
+    job_create = schema["components"]["schemas"]["JobCreate"]
+    assert "txt_data" in job_create["properties"]
+    assert "txt_data" in job_create["required"]
+    assert "text_data" not in job_create["properties"]

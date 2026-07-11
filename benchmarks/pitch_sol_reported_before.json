@@ -1,0 +1,48 @@
+{
+  "sample": "ET212 - Pitch Sol 10 % HT full-signal export",
+  "provenance": "Reported from the deployed pre-tuning API; the source TXT is not stored in this repository.",
+  "settings": {
+    "event_start_c": 550,
+    "analysis_end_c": 1000,
+    "dtg_sources": ["instrument", "calculated", "hybrid"],
+    "fit_mode": "fast",
+    "objective_mode": "auto_noise_normalized",
+    "o_si_ratio": 1.139
+  },
+  "recommended_candidate_id": "instrument-32fb579d",
+  "candidates": [
+    {
+      "candidate_id": "instrument-32fb579d",
+      "source_mode": "instrument",
+      "objective": 731594676.5339562,
+      "weight_rmse": 3.8242768645589917,
+      "dtg_rmse_objective": 0.07622325332856415,
+      "instrument_dtg_rmse": 0.07622325332856415,
+      "calculated_dtg_rmse": 0.07796435603998897,
+      "bound_hits": 1,
+      "near_zero_components": 0
+    },
+    {
+      "candidate_id": "calculated-d8ad0a01",
+      "source_mode": "calculated",
+      "objective": 977194764.9946191,
+      "weight_rmse": 4.420675341312646,
+      "dtg_rmse_objective": 0.07898528515272005,
+      "instrument_dtg_rmse": 0.07715529926752757,
+      "calculated_dtg_rmse": 0.07898528515272005,
+      "bound_hits": 1,
+      "near_zero_components": 0
+    },
+    {
+      "candidate_id": "hybrid-486c1f3b",
+      "source_mode": "hybrid",
+      "objective": 978141597.4745299,
+      "weight_rmse": 4.422821411746003,
+      "dtg_rmse_objective": 0.07759459698301653,
+      "instrument_dtg_rmse": 0.07704918809094637,
+      "calculated_dtg_rmse": 0.07888396352520073,
+      "bound_hits": 1,
+      "near_zero_components": 0
+    }
+  ]
+}
