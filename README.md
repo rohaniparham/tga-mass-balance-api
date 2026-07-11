@@ -41,7 +41,7 @@ Endpoints:
 | `GET` | `/jobs/{job_id}/results` | Fetch completed result; returns `409` before completion |
 | `POST` | `/jobs/{job_id}/cancel` | Request cancellation |
 
-Only `job_type="dtg_source_comparison"` is implemented. `guided_fit` and `single_fit` are reserved placeholders and currently end in a clear `failed` job state.
+Implemented job types are `dtg_source_comparison` and `guided_fit`. `single_fit` remains a reserved placeholder and ends in a clear `failed` job state.
 
 ### Job request
 
@@ -69,6 +69,30 @@ Fit modes are `fast`, `balanced` (default), and `thorough`. Objective modes are 
 
 `event_start_c`, `analysis_end_c`, and `dtg_sources` are honored before feature detection and optimization. The default calculated-DTG smoothing window is temperature-resolution-aware in balanced/thorough mode.
 
+### Guided multi-pass fitting
+
+`guided_fit` accepts the same `txt_data` request and result candidate schema. Set one `dtg_source` and `requested_passes`; every requested pass is run unless the optimizer fails or the job is cancelled. Secondary passes rerun auto-configuration with shifted/alternate-shape seeds, retain both better and worse candidates, and add top-level `pass_history`.
+
+```json
+{
+  "job_type": "guided_fit",
+  "workbook_version": "v4.5",
+  "sample_name": "ET212 - Pitch Sol 10 % HT",
+  "txt_data": "...",
+  "settings": {
+    "event_start_c": 550,
+    "analysis_end_c": 1000,
+    "dtg_source": "calculated",
+    "requested_passes": 3,
+    "fit_mode": "balanced",
+    "objective_mode": "auto_noise_normalized",
+    "o_si_ratio": 1.139
+  }
+}
+```
+
+A `STOP`, `REVIEW`, or `REJECT` decision is recorded for each pass but never causes early stopping by itself. Recommendation occurs after the requested pass history is complete.
+
 ## TRIOS parser
 
 The parser finds a `[step]`/`[Step 1]` table, detects its header and optional units row, and supports both minimal four-column exports and full-signal exports. It extracts filename, sample name, sample mass, run date, and procedure when present.
@@ -86,13 +110,15 @@ Unrecognized numeric diagnostic channels remain available under `raw_columns`. M
 - calculated DTG uses central differences of Weight % versus temperature, with edge values copied from their nearest interior result
 - duplicate/nonmonotonic temperature neighborhoods are guarded and warned about
 - Savitzky-Golay settings are validated and adjusted when needed
-- DDTG is calculated from smoothed DTG and its robust sigma has a default `0.0001` hard floor
+- DDTG is calculated from smoothed DTG, its robust sigma has a default `0.0001` hard floor, and significant extrema are retained only as candidate shoulder features
 - isotherms use instrument Temperature Rate when available, otherwise calculated `dT/dt`; the default flag threshold is `|rate| < 0.25 °C/min`
 - carbon components contribute negative cumulative mass change
 - fitted Si amount is true initial Si mass; oxygen uptake is `dm_Si × 1.139`, and formed SiO2 is `dm_Si × (1 + 1.139)`
-- Logistic, Gompertz, and normalized cumulative SplitPseudoVoigt shapes are available in the model layer
+- Logistic, Gompertz, and normalized cumulative SplitPseudoVoigt shapes are available to both the model and optimizer; SplitPseudoVoigt independently fits left/right widths and mixing factor `eta`
 
-The optimizer uses source-specific calculated-DTG, instrument/V3-compatible, broad-peak, and shifted-hybrid Logistic seeds. It applies SciPy differential evolution followed by bounded nonlinear least-squares refinement. Baseline offset and total baseline drift have tight independent bounds so they cannot freely absorb chemistry. Instrument, calculated, and hybrid DTG candidates are fitted when requested and available; calculated DTG alone is used otherwise. Candidate selection uses the same benchmark-scaled weight and available-DTG diagnostics for every source rather than comparing source-specific objective values.
+Set optional `component_shape` to `Logistic`, `Gompertz`, or `SplitPseudoVoigt` to force a requested family for calculated-DTG seeds. Instrument data always retains a V3-compatible Logistic seed as an additional initialization path.
+
+The optimizer uses source-specific calculated-DTG, instrument/V3-compatible, broad-peak, Gompertz, SplitPseudoVoigt, and shifted-hybrid seeds. It applies SciPy differential evolution followed by bounded nonlinear least-squares refinement. Baseline offset and total baseline drift have tight independent bounds so they cannot freely absorb chemistry. Instrument, calculated, and hybrid DTG candidates are fitted when requested and available; calculated DTG alone is used otherwise. Candidate selection uses the same benchmark-scaled weight, available-DTG, bound, and composition-plausibility diagnostics for every source rather than comparing source-specific objective values.
 
 The literature-inspired output includes two candidate carbon-loss components and low-/high-temperature Si oxidation components. These are reported as Type I-like and Type II-like DTGA patterns. DDTG shoulders are candidate features only. Carbon subcomponents are intentionally not called amorphous or graphitic without independent validation.
 
@@ -170,7 +196,7 @@ The completed payload includes sample metadata, exact settings used, signal avai
 - cancellation is cooperative; SciPy cannot interrupt every individual optimizer call instantly
 - free-service sleep/restart can interrupt running work
 - there is no file upload endpoint; the caller sends TXT content as a JSON string
-- only `dtg_source_comparison` is implemented
+- `single_fit` is still a placeholder; `dtg_source_comparison` and `guided_fit` are implemented
 - native SiO2 and Type I-like/Type II-like values are model-based estimates, not direct phase identification
 - blank correction is not implemented (`blank_corrected` is always `false`)
 - the four-component seed is deliberately constrained and may not describe every material or thermal program

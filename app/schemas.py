@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 
 class JobCreate(BaseModel):
     job_type: Literal["dtg_source_comparison", "guided_fit", "single_fit"] = "dtg_source_comparison"
+    workbook_version: str | None = None
+    sample_name: str | None = None
     filename: str = "upload.txt"
     txt_data: str = Field(min_length=1, description="Complete TA Instruments TRIOS TXT export content.")
     settings: dict[str, Any] = Field(default_factory=dict)

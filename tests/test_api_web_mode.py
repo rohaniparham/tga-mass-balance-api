@@ -117,3 +117,81 @@ def test_frozen_api_paths_and_txt_data_request_field(monkeypatch):
     assert "txt_data" in job_create["properties"]
     assert "txt_data" in job_create["required"]
     assert "text_data" not in job_create["properties"]
+
+
+def test_guided_fit_returns_every_requested_pass_and_compatible_candidates(monkeypatch):
+    monkeypatch.setenv("TGA_API_KEY", "test-secret")
+    monkeypatch.setenv("TGA_WORKER_MODE", "web")
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    from app.main import app
+
+    client = TestClient(app)
+    response = client.post(
+        "/jobs",
+        headers={"Authorization": "Bearer test-secret"},
+        json={
+            "job_type": "guided_fit",
+            "workbook_version": "v4.5",
+            "sample_name": "Guided API smoke",
+            "txt_data": MINIMAL_TXT,
+            "settings": {
+                "dtg_source": "calculated",
+                "requested_passes": 3,
+                "fit_mode": "fast",
+                "random_seed": 11,
+            },
+        },
+    )
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    terminal = None
+    for _ in range(300):
+        terminal = client.get(
+            f"/jobs/{job_id}", headers={"Authorization": "Bearer test-secret"}
+        ).json()
+        if terminal["status"] in {"complete", "failed"}:
+            break
+        time.sleep(0.05)
+    assert terminal["status"] == "complete", terminal
+    payload = client.get(
+        f"/jobs/{job_id}/results", headers={"Authorization": "Bearer test-secret"}
+    ).json()
+    assert payload["sample"]["sample_name"] == "Guided API smoke"
+    assert len(payload["pass_history"]) == 3
+    assert len(payload["candidates"]) == 3
+    assert len(payload["comparison_table"]) == 3
+    assert [entry["pass_number"] for entry in payload["pass_history"]] == [1, 2, 3]
+    required_history_fields = {
+        "pass_number",
+        "candidate_id",
+        "objective",
+        "weight_rmse",
+        "dtg_rmse_objective",
+        "decision",
+        "recommended_action",
+        "changes_from_previous",
+        "warnings",
+    }
+    assert all(required_history_fields <= entry.keys() for entry in payload["pass_history"])
+    assert payload["settings_used"]["workbook_version"] == "v4.5"
+    required_candidate_fields = {
+        "candidate_id",
+        "source_mode",
+        "objective",
+        "weight_rmse",
+        "dtg_rmse_objective",
+        "instrument_dtg_rmse",
+        "calculated_dtg_rmse",
+        "model_params",
+        "results_summary",
+        "composition",
+        "dtga_classification",
+        "quality_flags",
+        "diagnostics",
+        "baseline_offset",
+        "baseline_slope",
+        "final_mass_mismatch",
+        "plot_data",
+        "warnings",
+    }
+    assert all(required_candidate_fields <= candidate.keys() for candidate in payload["candidates"])

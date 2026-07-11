@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.signal import savgol_filter
+from scipy.signal import find_peaks, savgol_filter
 
 
 @dataclass
@@ -99,6 +99,46 @@ def calculate_ddtg(
     if robust_sigma < sigma_floor:
         warnings.append(f"DDTG sigma raised to hard floor {sigma_floor:g}.")
     return ddtg, sigma, warnings
+
+
+def detect_ddtg_shoulders(
+    temperature_c: np.ndarray,
+    ddtg: np.ndarray,
+    sigma: float,
+    threshold_sigma: float = 3.0,
+    max_features: int = 8,
+) -> list[dict[str, float | str]]:
+    """Return significant DDTG extrema as candidate shoulder features.
+
+    These are geometric features only.  Callers must not assign chemical
+    identity from a DDTG extremum without independent evidence.
+    """
+    temperature = _finite_interpolate(np.asarray(temperature_c, dtype=float))
+    values = _finite_interpolate(np.asarray(ddtg, dtype=float))
+    if len(temperature) != len(values):
+        raise ValueError("Temperature and DDTG arrays must have equal length.")
+    sigma = max(abs(float(sigma)), 1e-12)
+    prominence = max(float(threshold_sigma) * sigma, 1e-12)
+    spacing = max(2, len(values) // 80)
+    positive, positive_props = find_peaks(values, prominence=prominence, distance=spacing)
+    negative, negative_props = find_peaks(-values, prominence=prominence, distance=spacing)
+    features: list[dict[str, float | str]] = []
+    for indices, props, direction in (
+        (positive, positive_props, "positive"),
+        (negative, negative_props, "negative"),
+    ):
+        for index, feature_index in enumerate(indices):
+            feature_prominence = float(props["prominences"][index])
+            features.append(
+                {
+                    "temperature_c": float(temperature[feature_index]),
+                    "direction": direction,
+                    "prominence": feature_prominence,
+                    "prominence_sigma": feature_prominence / sigma,
+                }
+            )
+    features.sort(key=lambda feature: float(feature["prominence_sigma"]), reverse=True)
+    return features[: max(0, int(max_features))]
 
 
 def detect_isothermal_rows(

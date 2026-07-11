@@ -1,6 +1,12 @@
 import numpy as np
 
-from tga.signals import calculate_ddtg, calculated_dtg, detect_isothermal_rows, smooth_signal
+from tga.signals import (
+    calculate_ddtg,
+    calculated_dtg,
+    detect_ddtg_shoulders,
+    detect_isothermal_rows,
+    smooth_signal,
+)
 
 
 def test_calculated_dtg_central_difference_and_edges():
@@ -41,3 +47,14 @@ def test_ddtg_sigma_floor():
     assert np.allclose(ddtg, 0)
     assert sigma == 0.0001
     assert warnings
+
+
+def test_ddtg_shoulder_detection_uses_sigma_threshold():
+    temperature = np.linspace(500, 900, 200)
+    ddtg = 0.01 * np.exp(-((temperature - 650) / 10) ** 2) - 0.008 * np.exp(
+        -((temperature - 760) / 12) ** 2
+    )
+    features = detect_ddtg_shoulders(temperature, ddtg, sigma=0.001, threshold_sigma=3.0)
+    assert len(features) >= 2
+    assert {feature["direction"] for feature in features} == {"positive", "negative"}
+    assert all(feature["prominence_sigma"] >= 3 for feature in features)

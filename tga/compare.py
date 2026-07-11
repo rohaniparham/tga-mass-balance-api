@@ -99,7 +99,8 @@ def run_dtg_source_comparison(
             converted[valid_rate] = instrument_fit[valid_rate] / rate[valid_rate]
             instrument_fit = converted
 
-    config = autoconfigure(temperature_fit, calc_dtg, instrument_fit, ddtg, settings)
+    autoconfig_settings = {**settings, "_ddtg_sigma": ddtg_sigma}
+    config = autoconfigure(temperature_fit, calc_dtg, instrument_fit, ddtg, autoconfig_settings)
     instrument_available = instrument_fit is not None and np.isfinite(instrument_fit).sum() >= 8
     available_modes = ["calculated"] if not instrument_available else ["instrument", "calculated", "hybrid"]
     requested_modes = settings.get("dtg_sources", available_modes)
@@ -152,12 +153,22 @@ def run_dtg_source_comparison(
         if candidate["instrument_dtg_rmse"] is not None:
             dtg_errors.append(candidate["instrument_dtg_rmse"])
         diagnostics = candidate["diagnostics"]
+        composition = candidate["composition"]
+        native_sio2 = composition.get("estimated_initial_native_sio2_wt_pct")
+        closure = composition.get("composition_closure_error_wt_pct")
+        composition_score = 0.0
+        if native_sio2 is not None and float(native_sio2) < 0.0:
+            composition_score += abs(float(native_sio2)) / 2.0
+        if closure is not None and abs(float(closure)) > 5.0:
+            composition_score += (abs(float(closure)) - 5.0) / 5.0
         return (
             candidate["weight_rmse"] / float(settings.get("comparison_weight_target_rmse", 1.0))
             + float(np.mean(dtg_errors)) / float(settings.get("comparison_dtg_target_rmse", 0.05))
-            + 0.20 * diagnostics.get("component_bound_hits", diagnostics["bound_hits"])
+            + float(settings.get("comparison_component_bound_penalty", 0.35))
+            * diagnostics.get("component_bound_hits", diagnostics["bound_hits"])
             + 0.35 * diagnostics["near_zero_components"]
             + 0.05 * diagnostics.get("baseline_bound_hits", 0)
+            + composition_score
         )
 
     for candidate in candidates:
@@ -202,6 +213,7 @@ def run_dtg_source_comparison(
         "savgol_window": smooth.settings["window"],
         "savgol_polynomial_order": smooth.settings["polynomial_order"],
         "ddtg_sigma": ddtg_sigma,
+        "ddtg_shoulder_feature_count": len(config.get("ddtg_shoulder_features", [])),
         "dtg_source_modes_evaluated": modes,
         "analysis_row_count": len(temperature_fit),
         "analysis_temperature_start_c": float(temperature_fit[0]),

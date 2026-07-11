@@ -104,3 +104,40 @@ def test_balanced_and_thorough_presets_use_multiple_seed_paths():
     assert FIT_MODES["fast"]["seed_count"] == 1
     assert FIT_MODES["balanced"]["seed_count"] >= 3
     assert FIT_MODES["thorough"]["seed_count"] > FIT_MODES["balanced"]["seed_count"]
+    assert config["ddtg_shoulder_features"] == []
+
+
+def test_split_pseudo_voigt_shape_is_optimized_with_asymmetry_fields():
+    temperature = np.linspace(550, 950, 55)
+    time = np.arange(len(temperature), dtype=float)
+    weight = 100 - 12 / (1 + np.exp(-(temperature - 650) / 25)) + 5 / (
+        1 + np.exp(-(temperature - 800) / 35)
+    )
+    signals = {
+        "time_min": time,
+        "temperature_c": temperature,
+        "weight_pct": weight,
+        "weight_mg": None,
+        "weight_change_pct": None,
+        "dtg_instrument_pct_per_c": None,
+        "heat_flow_w_g": None,
+        "temperature_rate_c_min": np.full_like(time, 10),
+        "step_time_min": None,
+        "sample_flow_ml_min": None,
+        "balance_flow_ml_min": None,
+        "setpoint_c": None,
+        "temperature_difference_c": None,
+    }
+    parsed = ParsedTGA(
+        metadata={"sample_name": "split-shape"},
+        signals=signals,
+        units={key: None for key in signals},
+    )
+    result = run_dtg_source_comparison(
+        parsed,
+        {"fit_mode": "fast", "component_shape": "SplitPseudoVoigt", "random_seed": 6},
+    )
+    components = [parameter for parameter in result["candidates"][0]["model_params"] if "kind" in parameter]
+    assert components
+    assert all(parameter["shape"] == "SplitPseudoVoigt" for parameter in components)
+    assert all({"width_left_c", "width_right_c", "eta"} <= parameter.keys() for parameter in components)

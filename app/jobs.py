@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from tga.compare import run_dtg_source_comparison
+from tga.guided import run_guided_fit
 from tga.parser import parse_trios_txt
 
 from .schemas import JobCreate
@@ -57,16 +58,24 @@ class JobManager:
             return
         self.store.update(job_id, status="running", updated_at=utc_now())
         try:
-            if request.job_type != "dtg_source_comparison":
+            if request.job_type == "single_fit":
                 raise NotImplementedError(
-                    f"job_type='{request.job_type}' is reserved for future support; use 'dtg_source_comparison'."
+                    f"job_type='{request.job_type}' is reserved for future support; use 'dtg_source_comparison' or 'guided_fit'."
                 )
             parsed = parse_trios_txt(
                 request.txt_data,
                 request.filename,
                 max_rows=int(os.getenv("MAX_ROWS", "60000")),
             )
-            result = run_dtg_source_comparison(parsed, request.settings, lambda: self._cancelled(job_id))
+            if request.sample_name:
+                parsed.metadata["sample_name"] = request.sample_name
+            settings = dict(request.settings)
+            if request.workbook_version:
+                settings["workbook_version"] = request.workbook_version
+            if request.job_type == "guided_fit":
+                result = run_guided_fit(parsed, settings, lambda: self._cancelled(job_id))
+            else:
+                result = run_dtg_source_comparison(parsed, settings, lambda: self._cancelled(job_id))
             if self._cancelled(job_id):
                 self.store.update(job_id, status="cancelled", updated_at=utc_now(), result=None)
                 return

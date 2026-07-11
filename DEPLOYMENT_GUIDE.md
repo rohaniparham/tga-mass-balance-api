@@ -309,6 +309,6 @@ Do not paste the API key into a public GitHub issue, commit, README, or result f
 - A running optimization can be interrupted by a service restart or free-tier lifecycle event.
 - The web process both serves HTTP and computes fits; very large jobs can reduce responsiveness.
 - Cancellation is cooperative and may not take effect during an individual SciPy call.
-- `guided_fit` and `single_fit` are placeholders.
+- `guided_fit` is implemented for multi-pass fitting; `single_fit` remains a placeholder.
 - Scientific classifications and native SiO2 values require review and should not be treated as direct phase measurements.
 - For larger production scale, move job execution to a durable queue and paid worker architecture.

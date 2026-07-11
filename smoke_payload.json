@@ -1,0 +1,14 @@
+{
+  "job_type": "dtg_source_comparison",
+  "workbook_version": "v4.5",
+  "sample_name": "smoke test",
+  "txt_data": "[step]\nRamp 5.00 C/min to 1000.00 C\nTime\tTemperature\tHeat Flow (Normalized)\tWeight\nmin\tC\tW/g\t%\n0\t50\t0\t100\n1\t55\t0\t99.9\n2\t60\t0\t99.8\n3\t65\t0\t99.7\n4\t70\t0\t99.6\n5\t75\t0\t99.4\n6\t80\t0\t99.2\n7\t85\t0\t99.0\n8\t90\t0\t98.8\n9\t95\t0\t98.7\n10\t100\t0\t98.6",
+  "settings": {
+    "event_start_c": 50,
+    "analysis_end_c": 100,
+    "dtg_sources": ["calculated"],
+    "fit_mode": "fast",
+    "objective_mode": "auto_noise_normalized",
+    "o_si_ratio": 1.139
+  }
+}

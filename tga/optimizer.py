@@ -27,8 +27,8 @@ FIT_MODES = {
 
 def _pack_bounds(
     temperature: np.ndarray,
-    carbon_count: int,
-    silicon_count: int,
+    carbon_seed: list[dict[str, Any]],
+    silicon_seed: list[dict[str, Any]],
     settings: dict[str, Any],
 ) -> list[tuple[float, float]]:
     t_min, t_max = float(temperature[0]), float(temperature[-1])
@@ -40,9 +40,33 @@ def _pack_bounds(
     width_min = max(float(settings.get("component_width_min_c", 1.0)), span / 1000.0)
     width_max = min(float(settings.get("component_width_max_c", span / 3.0)), span / 2.0)
     bounds = [(-offset_bound, offset_bound), (-slope_bound, slope_bound)]
-    for _ in range(carbon_count + silicon_count):
-        bounds.extend([(0.0, amount_upper), (t_min, t_max), (width_min, max(width_min * 1.01, width_max))])
+    def add_component_bounds(component: dict[str, Any], center_bounds: tuple[float, float]) -> None:
+        bounds.extend([(0.0, amount_upper), (t_min, t_max)])
+        bounds[-1] = center_bounds
+        if _is_split_pseudo_voigt(component):
+            width_bound = (width_min, max(width_min * 1.01, width_max))
+            bounds.extend([width_bound, width_bound, (0.0, 1.0)])
+        else:
+            bounds.append((width_min, max(width_min * 1.01, width_max)))
+
+    for component in carbon_seed:
+        add_component_bounds(component, (t_min, t_max))
+    type_split = float(settings.get("si_type_split_c", 650.0))
+    for component in silicon_seed:
+        name = str(component.get("name", "")).lower()
+        center_bounds = (t_min, t_max)
+        if t_min < type_split < t_max:
+            if "type_i_like" in name and "type_ii_like" not in name:
+                center_bounds = (t_min, type_split)
+            elif "type_ii_like" in name:
+                center_bounds = (type_split, t_max)
+        add_component_bounds(component, center_bounds)
     return bounds
+
+
+def _is_split_pseudo_voigt(component: dict[str, Any]) -> bool:
+    shape = str(component.get("shape", "Logistic")).lower().replace("_", "").replace("-", "")
+    return shape in {"splitpseudovoigt", "pseudovoigt"}
 
 
 def _unpack(
@@ -54,16 +78,21 @@ def _unpack(
     cursor = 2
     carbon = copy.deepcopy(carbon_seed)
     silicon = copy.deepcopy(silicon_seed)
-    for component in carbon:
-        component["dm_wt_pct"] = float(vector[cursor])
-        component["center_c"] = float(vector[cursor + 1])
-        component["width_c"] = float(vector[cursor + 2])
-        cursor += 3
-    for component in silicon:
-        component["dm_si_wt_pct"] = float(vector[cursor])
-        component["center_c"] = float(vector[cursor + 1])
-        component["width_c"] = float(vector[cursor + 2])
-        cursor += 3
+    for components, amount_key in ((carbon, "dm_wt_pct"), (silicon, "dm_si_wt_pct")):
+        for component in components:
+            component[amount_key] = float(vector[cursor])
+            component["center_c"] = float(vector[cursor + 1])
+            if _is_split_pseudo_voigt(component):
+                component["width_left_c"] = float(vector[cursor + 2])
+                component["width_right_c"] = float(vector[cursor + 3])
+                component["eta"] = float(vector[cursor + 4])
+                component["width_c"] = 0.5 * (
+                    component["width_left_c"] + component["width_right_c"]
+                )
+                cursor += 5
+            else:
+                component["width_c"] = float(vector[cursor + 2])
+                cursor += 3
     carbon.sort(key=lambda item: item["center_c"])
     silicon.sort(key=lambda item: item["center_c"])
     return baseline_offset, baseline_slope, carbon, silicon
@@ -71,10 +100,19 @@ def _unpack(
 
 def _seed_vector(carbon: list[dict[str, Any]], silicon: list[dict[str, Any]]) -> np.ndarray:
     values = [0.0, 0.0]
-    for component in carbon:
-        values.extend([component["dm_wt_pct"], component["center_c"], component["width_c"]])
-    for component in silicon:
-        values.extend([component["dm_si_wt_pct"], component["center_c"], component["width_c"]])
+    for components, amount_key in ((carbon, "dm_wt_pct"), (silicon, "dm_si_wt_pct")):
+        for component in components:
+            values.extend([component[amount_key], component["center_c"]])
+            if _is_split_pseudo_voigt(component):
+                values.extend(
+                    [
+                        component.get("width_left_c", component.get("width_c", 20.0)),
+                        component.get("width_right_c", component.get("width_c", 20.0)),
+                        component.get("eta", 0.5),
+                    ]
+                )
+            else:
+                values.append(component["width_c"])
     return np.asarray(values, dtype=float)
 
 
@@ -125,6 +163,7 @@ def optimize_candidate(
     calc_opt = calculated[opt_indices]
     inst_opt = None if instrument is None else instrument[opt_indices]
     source_opt = objective_dtg(source_mode, inst_opt, calc_opt)
+    final_observed_weight = float(weight[-1])
     baseline_count = max(5, min(len(observed_opt) // 6, len(observed_opt)))
     sigma_weight = robust_sigma(np.diff(observed_opt[:baseline_count]), float(settings.get("weight_sigma_floor_pct", 0.0001)))
     sigma_dtg = robust_sigma(source_opt[:baseline_count], float(settings.get("dtg_sigma_floor_pct_per_c", 0.0005)))
@@ -139,7 +178,7 @@ def optimize_candidate(
             raise RuntimeError("Job cancelled.")
         carbon_seed = seed_config["carbon_components"]
         silicon_seed = seed_config["silicon_components"]
-        bounds = _pack_bounds(temperature, len(carbon_seed), len(silicon_seed), settings)
+        bounds = _pack_bounds(temperature, carbon_seed, silicon_seed, settings)
         lower = np.asarray([item[0] for item in bounds], dtype=float)
         upper = np.asarray([item[1] for item in bounds], dtype=float)
         x0 = np.clip(_seed_vector(carbon_seed, silicon_seed), lower, upper)
@@ -149,10 +188,21 @@ def optimize_candidate(
             delta, _ = mass_delta_model(t_opt, offset, slope, carbon, silicon, o_si_ratio)
             return delta, model_dtg(t_opt, delta), carbon, silicon
 
+        def scientific_penalty(carbon: list[dict[str, Any]], silicon: list[dict[str, Any]]) -> float:
+            carbon_total = sum(float(component.get("dm_wt_pct", 0.0)) for component in carbon)
+            silicon_total = sum(float(component.get("dm_si_wt_pct", 0.0)) for component in silicon)
+            native_sio2 = final_observed_weight - silicon_total * (1.0 + o_si_ratio)
+            native_tolerance = float(settings.get("native_sio2_tolerance_wt_pct", 0.25))
+            total_tolerance = float(settings.get("composition_total_tolerance_wt_pct", 0.5))
+            negative_native = max(0.0, -native_sio2 - native_tolerance)
+            initial_overfill = max(0.0, carbon_total + silicon_total - 100.0 - total_tolerance)
+            weight_factor = float(settings.get("composition_plausibility_penalty", 100.0))
+            return weight_factor * (negative_native**2 + initial_overfill**2)
+
         def total_penalty(delta: np.ndarray, carbon: list[dict[str, Any]], silicon: list[dict[str, Any]]) -> float:
             chemistry = constraint_penalty(carbon, silicon)
             anchor = anchor_weight * (float(delta[0]) / anchor_sigma) ** 2
-            return chemistry + anchor
+            return chemistry + scientific_penalty(carbon, silicon) + anchor
 
         def score(vector: np.ndarray) -> float:
             if cancel_check and cancel_check():
@@ -242,7 +292,26 @@ def optimize_candidate(
     offset, slope, carbon, silicon = _unpack(best, best_trial["carbon_seed"], best_trial["silicon_seed"])
     model_delta, details = mass_delta_model(temperature, offset, slope, carbon, silicon, o_si_ratio)
     dtg_fit = model_dtg(temperature, model_delta)
-    full_penalty = constraint_penalty(carbon, silicon) + anchor_weight * (float(model_delta[0]) / anchor_sigma) ** 2
+    carbon_total = sum(float(component.get("dm_wt_pct", 0.0)) for component in carbon)
+    silicon_total = sum(float(component.get("dm_si_wt_pct", 0.0)) for component in silicon)
+    native_sio2 = final_observed_weight - silicon_total * (1.0 + o_si_ratio)
+    negative_native = max(
+        0.0,
+        -native_sio2 - float(settings.get("native_sio2_tolerance_wt_pct", 0.25)),
+    )
+    initial_overfill = max(
+        0.0,
+        carbon_total
+        + silicon_total
+        - 100.0
+        - float(settings.get("composition_total_tolerance_wt_pct", 0.5)),
+    )
+    full_penalty = (
+        constraint_penalty(carbon, silicon)
+        + float(settings.get("composition_plausibility_penalty", 100.0))
+        * (negative_native**2 + initial_overfill**2)
+        + anchor_weight * (float(model_delta[0]) / anchor_sigma) ** 2
+    )
     evaluation = evaluate_objective(
         observed_delta,
         model_delta,
@@ -285,6 +354,13 @@ def optimize_candidate(
         warnings.append("Multiple component parameters reached optimization bounds; review this candidate before reporting composition.")
     if near_zero:
         warnings.append("One or more fitted components are near zero; the four-component interpretation may be over-parameterized.")
+    if (
+        composition["estimated_initial_native_sio2_wt_pct"] is not None
+        and float(composition["estimated_initial_native_sio2_wt_pct"]) < 0.0
+    ):
+        warnings.append(
+            "Estimated initial/native SiO2 is negative; this candidate is not physically closed under the stated residue assumption."
+        )
     if composition["estimated_initial_native_sio2_wt_pct"] is not None:
         warnings.append(
             "Initial/native SiO2 is a mass-balance estimate assuming final residue is native SiO2 plus SiO2 formed from fitted oxidized Si."
@@ -295,8 +371,7 @@ def optimize_candidate(
     ]
     for component in carbon + silicon:
         amount_key = "dm_wt_pct" if component["kind"] == "carbon" else "dm_si_wt_pct"
-        parameter_table.append(
-            {
+        parameter = {
                 "name": component["name"],
                 "kind": component["kind"],
                 "shape": component["shape"],
@@ -306,7 +381,15 @@ def optimize_candidate(
                 "confidence": component.get("confidence", "low"),
                 "reason": component.get("reason", ""),
             }
-        )
+        if _is_split_pseudo_voigt(component):
+            parameter.update(
+                {
+                    "width_left_c": component["width_left_c"],
+                    "width_right_c": component["width_right_c"],
+                    "eta": component["eta"],
+                }
+            )
+        parameter_table.append(parameter)
     target_full = objective_dtg(source_mode, instrument, calculated)
     return {
         "candidate_id": f"{source_mode}-{uuid.uuid4().hex[:8]}",
@@ -344,6 +427,7 @@ def optimize_candidate(
             "selected_seed": best_trial["seed_name"],
             "initialization_count": len(trial_results),
             "optimizer_point_count": len(opt_indices),
+            "ddtg_shoulder_features": config.get("ddtg_shoulder_features", []),
             "seed_trials": [
                 {
                     "seed_name": trial["seed_name"],

@@ -1,6 +1,12 @@
 import numpy as np
 
-from tga.model import DEFAULT_O_SI_RATIO, mass_delta_model, split_pseudo_voigt_alpha
+from tga.model import (
+    DEFAULT_O_SI_RATIO,
+    gompertz_alpha,
+    logistic_alpha,
+    mass_delta_model,
+    split_pseudo_voigt_alpha,
+)
 from tga.results import composition_summary
 
 
@@ -36,3 +42,22 @@ def test_split_pseudo_voigt_alpha_is_finite_normalized_and_monotonic():
     assert np.all(np.diff(alpha) >= 0)
     assert alpha[0] == 0
     assert np.isclose(alpha[-1], 1)
+
+
+def test_logistic_and_gompertz_shapes_are_finite_and_monotonic():
+    temperature = np.linspace(20, 1000, 500)
+    for alpha in (
+        logistic_alpha(temperature, center=600, width=30),
+        gompertz_alpha(temperature, center=600, width=30),
+    ):
+        assert np.isfinite(alpha).all()
+        assert np.all(np.diff(alpha) >= 0)
+        assert alpha[0] < 0.01
+        assert alpha[-1] > 0.99
+
+
+def test_split_pseudo_voigt_asymmetry_is_tunable():
+    temperature = np.linspace(20, 1000, 500)
+    left_broad = split_pseudo_voigt_alpha(temperature, 600, 100, 20, 0.4)
+    right_broad = split_pseudo_voigt_alpha(temperature, 600, 20, 100, 0.4)
+    assert not np.allclose(left_broad, right_broad)
